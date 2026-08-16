@@ -7,11 +7,6 @@ l'offset qui contrôle le crash — le même principe que `msf-pattern_create` /
 `msf-pattern_offset` de Metasploit, mais intégré directement dans la boucle
 de fuzzing.
 
-Ce projet fait partie de mon portfolio. Il me sert à auditer mes propres
-binaires et à démontrer un travail concret d'outillage sécurité (exécution
-de processus sans faille d'injection, détection de crash cross-platform,
-génération de pattern non-ambigu, intégration GDB, isolation des tests).
-
 ## ⚠️ Usage responsable
 
 - Ne testez que des binaires que vous avez le droit d'auditer (vos propres
