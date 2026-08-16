@@ -138,7 +138,7 @@ détruit après le test. Pour utiliser `--gdb`, ajoutez
 `--cap-add=SYS_PTRACE --security-opt seccomp=unconfined` à la commande
 `docker run` (nécessaire pour que GDB puisse désactiver l'ASLR proprement).
 
-## Limitations connues
+## ⚠️ Limitations connues
 
 - La détection Windows (codes NTSTATUS) est implémentée d'après la
   documentation officielle mais n'a pas pu être validée sur une machine
