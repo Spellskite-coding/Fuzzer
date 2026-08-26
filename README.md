@@ -1,121 +1,118 @@
 # fuzzer.py
 
-Un fuzzer léger en Python (bibliothèque standard uniquement, aucune dépendance
-à installer) pour découvrir des dépassements de tampon (*stack buffer
-overflow*) dans des binaires Linux ou Windows, et localiser automatiquement
-l'offset qui contrôle le crash — le même principe que `msf-pattern_create` /
-`msf-pattern_offset` de Metasploit, mais intégré directement dans la boucle
-de fuzzing.
+A lightweight Python fuzzer (standard library only, no dependency to
+install) for discovering stack buffer overflows in Linux or Windows
+binaries, and automatically locating the offset that controls the crash —
+the same principle as Metasploit's `msf-pattern_create` /
+`msf-pattern_offset`, but built directly into the fuzzing loop.
 
-## ⚠️ Usage responsable
+## ⚠️ Responsible use
 
-- Ne testez que des binaires que vous avez le droit d'auditer (vos propres
-  programmes, un CTF, un labo autorisé).
-- Les binaires volontairement vulnérables ou d'origine inconnue doivent être
-  testés **dans une machine virtuelle ou un conteneur isolé**, jamais
-  directement sur la machine hôte : un crash contrôlé peut, dans le pire des
-  cas, exécuter du code arbitraire si le binaire est réellement exploité.
-  Voir la section [Isolation avec Docker](#isolation-avec-docker) plus bas.
-- Le script ne lance jamais rien via un shell (`shell=True` a été supprimé) :
-  le chemin du binaire cible et ses arguments sont passés tels quels au
-  système, sans risque d'injection de commande.
+- Only test binaries you have permission to audit (your own programs, a
+  CTF, an authorized lab).
+- Deliberately vulnerable binaries, or ones of unknown origin, must be
+  tested **inside a virtual machine or an isolated container**, never
+  directly on the host machine: a controlled crash can, in the worst case,
+  execute arbitrary code if the binary is actually exploited. See the
+  [Isolation with Docker](#isolation-with-docker) section below.
+- The script never launches anything through a shell (`shell=True` has
+  been removed): the target binary's path and its arguments are passed
+  as-is to the system, with no risk of command injection.
 
-## Fonctionnalités
+## Features
 
-- **Trois modes d'injection** : `stdin` (par défaut), `argv` (le payload
-  devient un argument du programme) et `file` (le payload est écrit dans un
-  fichier temporaire dont le chemin est passé au programme).
-- **Détection de crash cross-platform** :
-  - Linux/POSIX : signaux (`SIGSEGV`, `SIGABRT`, `SIGBUS`, `SIGILL`, …) lus
-    directement sur le code de retour du process, sans dépendre d'un shell.
-  - Windows : codes NTSTATUS connus (`STATUS_ACCESS_VIOLATION`,
+- **Three injection modes**: `stdin` (default), `argv` (the payload becomes
+  a program argument) and `file` (the payload is written to a temporary
+  file whose path is passed to the program).
+- **Cross-platform crash detection**:
+  - Linux/POSIX: signals (`SIGSEGV`, `SIGABRT`, `SIGBUS`, `SIGILL`, …) read
+    directly from the process return code, with no reliance on a shell.
+  - Windows: known NTSTATUS codes (`STATUS_ACCESS_VIOLATION`,
     `STATUS_STACK_BUFFER_OVERRUN`, `STATUS_STACK_OVERFLOW`, etc.).
-  - Rapports **AddressSanitizer / UBSan / MSan** reconnus et priorisés
-    automatiquement (le plus fiable des trois signaux).
-- **Pattern cyclique non-ambigu** (type `msf-pattern_create`) : contrairement
-  à un simple compteur 4 octets, chaque bloc de 3 caractères est unique sur
-  ~20 000 octets, donc une adresse capturée ne peut correspondre qu'à un
-  seul offset.
-- **Recherche d'offset robuste** : teste les largeurs 32 et 64 bits, little
-  et big endian, sur toutes les adresses trouvées dans la sortie du
-  programme.
-- **Repli GDB (`--gdb`, Linux)** : si le binaire ne sanitize pas et ne
-  produit aucune adresse en sortie (cas classique d'un `strcpy`/`gets` non
-  instrumenté), le script relance une seule fois le payload sous GDB pour
-  récupérer l'adresse de crash réelle (frame #0 du backtrace), sans quoi
-  aucun offset n'est calculable.
-- **Deux stratégies de recherche** :
-  - `linear` (défaut) : teste toutes les longueurs de la plage, exhaustif.
-  - `binary` : recherche dichotomique de la longueur minimale de crash —
-    de l'ordre de log(n) exécutions au lieu de n, en supposant que le crash
-    est monotone (une fois qu'il crashe à une longueur L, il crashe pour
-    toute longueur supérieure). À réserver aux dépassements de pile
-    classiques ; repasser en `linear` si le comportement n'est pas monotone.
-- **Limites de ressources POSIX** (CPU, mémoire virtuelle, core dumps
-  désactivés) appliquées au processus fils, pour éviter qu'un binaire
-  fuzzé ne consomme les ressources de la machine qui l'exécute.
-- **Rapport JSON + corpus de crash** : avec `--output-dir`, chaque payload
-  provoquant un crash est sauvegardé (`crash_<longueur>.bin`, rejouable
-  telle quelle) et un `report.json` résume l'intégralité de la campagne
-  (commande exacte, code retour, offsets trouvés, horodatage).
+  - **AddressSanitizer / UBSan / MSan** reports recognized and
+    automatically prioritized (the most reliable of the three signals).
+- **Unambiguous cyclic pattern** (à la `msf-pattern_create`): unlike a
+  simple 4-byte counter, each 3-character block is unique across ~20,000
+  bytes, so a captured address can only ever match a single offset.
+- **Robust offset search**: tests 32- and 64-bit widths, little and big
+  endian, against every address found in the program's output.
+- **GDB fallback (`--gdb`, Linux)**: if the binary doesn't sanitize and
+  produces no address in its output (the classic case of an
+  uninstrumented `strcpy`/`gets`), the script relaunches the payload once
+  under GDB to retrieve the actual crash address (backtrace frame #0),
+  without which no offset can be computed.
+- **Two search strategies**:
+  - `linear` (default): tests every length in the range, exhaustive.
+  - `binary`: binary search for the minimum crashing length —
+    on the order of log(n) executions instead of n, assuming the crash is
+    monotonic (once it crashes at length L, it crashes for every length
+    above it). Reserve this for classic stack overflows; fall back to
+    `linear` if the behavior isn't monotonic.
+- **POSIX resource limits** (CPU, virtual memory, core dumps disabled)
+  applied to the child process, to prevent a fuzzed binary from consuming
+  the resources of the machine running it.
+- **JSON report + crash corpus**: with `--output-dir`, every
+  crash-triggering payload is saved (`crash_<length>.bin`, replayable
+  as-is) and a `report.json` summarizes the entire campaign (exact
+  command, return code, offsets found, timestamp).
 
-## Prérequis
+## Requirements
 
-- Python 3.8+ (aucun paquet tiers, uniquement la bibliothèque standard).
-- (Optionnel, Linux) `gdb` installé si vous utilisez `--gdb`.
+- Python 3.8+ (no third-party package, standard library only).
+- (Optional, Linux) `gdb` installed if you use `--gdb`.
 
-## Utilisation rapide
+## Quick usage
 
 ```bash
-# Fuzzing simple via stdin (mode par défaut)
-python3 fuzzer.py ./mon_binaire
+# Simple fuzzing via stdin (default mode)
+python3 fuzzer.py ./my_binary
 
-# Avec sauvegarde du rapport et des payloads de crash
-python3 fuzzer.py ./mon_binaire --output-dir ./resultats
+# With report and crash-payload saving
+python3 fuzzer.py ./my_binary --output-dir ./results
 
-# Fuzzing via argument de ligne de commande (argv)
-python3 fuzzer.py ./mon_binaire --mode argv --min-length 10 --max-length 500 --step 10
+# Fuzzing via command-line argument (argv)
+python3 fuzzer.py ./my_binary --mode argv --min-length 10 --max-length 500 --step 10
 
-# Fuzzing via fichier : {} est remplacé par le chemin du fichier temporaire
-python3 fuzzer.py ./mon_parseur --mode file --args "--input {}"
+# Fuzzing via file: {} is replaced with the temp file's path
+python3 fuzzer.py ./my_parser --mode file --args "--input {}"
 
-# Recherche dichotomique (rapide) + repli GDB pour trouver l'offset exact
-python3 fuzzer.py ./mon_binaire --search binary --gdb --max-length 2000 --output-dir ./resultats
+# Binary search (fast) + GDB fallback to find the exact offset
+python3 fuzzer.py ./my_binary --search binary --gdb --max-length 2000 --output-dir ./results
 ```
 
-Le script se termine avec le code de sortie `1` si au moins un crash a été
-détecté, `0` sinon — pratique pour l'intégrer dans un script ou une CI.
+The script exits with code `1` if at least one crash was detected, `0`
+otherwise — handy for integrating it into a script or a CI pipeline.
 
-## Options principales
+## Main options
 
-| Option | Description | Défaut |
+| Option | Description | Default |
 |---|---|---|
-| `target` | Chemin du binaire à tester (positionnel) | — |
-| `--args` | Arguments fixes passés au binaire, `{}` = placeholder du payload/fichier | (vide) |
-| `--mode` | `stdin`, `argv` ou `file` | `stdin` |
-| `--min-length` / `--max-length` / `--step` | Plage de longueurs testées | `100` / `5000` / `100` |
-| `--timeout` | Timeout par exécution (secondes) | `5.0` |
-| `--search` | `linear` (exhaustif) ou `binary` (dichotomique, rapide) | `linear` |
-| `--continue-after-crash` | Ne pas s'arrêter au premier crash (mode `linear`) | désactivé |
-| `--output-dir` | Dossier pour le rapport JSON et les payloads de crash | aucun |
-| `--memory-limit` | Limite mémoire virtuelle du processus fils (Mo, POSIX). **Laisser à 0 pour les binaires ASan/UBSan/MSan** | `0` (désactivé) |
-| `--cpu-limit` | Limite CPU du processus fils (secondes, POSIX) | `10` |
-| `--no-limits` | Désactive toutes les limites de ressources POSIX | désactivé |
-| `--gdb` | Relance sous GDB en cas de crash sans adresse exploitable (Linux) | désactivé |
-| `-q`, `--quiet` | Sortie minimale | désactivé |
+| `target` | Path to the binary being tested (positional) | — |
+| `--args` | Fixed arguments passed to the binary, `{}` = payload/file placeholder | (empty) |
+| `--mode` | `stdin`, `argv` or `file` | `stdin` |
+| `--min-length` / `--max-length` / `--step` | Range of lengths tested | `100` / `5000` / `100` |
+| `--timeout` | Timeout per execution (seconds) | `5.0` |
+| `--search` | `linear` (exhaustive) or `binary` (binary search, fast) | `linear` |
+| `--continue-after-crash` | Don't stop at the first crash (`linear` mode) | disabled |
+| `--output-dir` | Folder for the JSON report and crash payloads | none |
+| `--memory-limit` | Virtual memory limit for the child process (MB, POSIX). **Leave at 0 for ASan/UBSan/MSan binaries** | `0` (disabled) |
+| `--cpu-limit` | CPU limit for the child process (seconds, POSIX) | `10` |
+| `--no-limits` | Disables all POSIX resource limits | disabled |
+| `--gdb` | Relaunches under GDB on a crash with no usable address (Linux) | disabled |
+| `-q`, `--quiet` | Minimal output | disabled |
 
-> **Important — AddressSanitizer** : `--memory-limit` est désactivé par
-> défaut précisément parce qu'ASan réserve des téraoctets d'espace
-> d'adressage virtuel pour sa *shadow memory*. Une limite mémoire active
-> ferait échouer l'initialisation d'ASan et produirait un crash sur *chaque*
-> exécution, faussant totalement les résultats. Si vous testez un binaire
-> non instrumenté et souhaitez une garde-fou mémoire, passez explicitement
-> `--memory-limit 512` (ou une autre valeur).
+> **Important — AddressSanitizer**: `--memory-limit` is disabled by
+> default precisely because ASan reserves terabytes of virtual address
+> space for its *shadow memory*. An active memory limit would make ASan's
+> initialization fail and produce a crash on *every* execution, completely
+> skewing the results. If you're testing an uninstrumented binary and want
+> a memory safeguard, explicitly pass `--memory-limit 512` (or another
+> value).
 
-## Isolation avec Docker
+## Isolation with Docker
 
-Pour tester des binaires volontairement vulnérables sans risque pour la
-machine hôte, utilisez un conteneur Debian/Ubuntu jetable :
+To test deliberately vulnerable binaries without risk to the host machine,
+use a disposable Debian/Ubuntu container:
 
 ```dockerfile
 FROM debian:stable-slim
@@ -129,29 +126,28 @@ docker build -t fuzzer-sandbox .
 docker run --rm --network none \
     -v "$(pwd):/work" \
     -w /work fuzzer-sandbox \
-    python3 fuzzer.py ./binaire_vulnerable --output-dir ./resultats
+    python3 fuzzer.py ./vulnerable_binary --output-dir ./results
 ```
 
-`--network none` coupe tout accès réseau au conteneur (le binaire fuzzé ne
-peut rien exfiltrer ni contacter), et `--rm` garantit que le conteneur est
-détruit après le test. Pour utiliser `--gdb`, ajoutez
-`--cap-add=SYS_PTRACE --security-opt seccomp=unconfined` à la commande
-`docker run` (nécessaire pour que GDB puisse désactiver l'ASLR proprement).
+`--network none` cuts off all network access for the container (the fuzzed
+binary can't exfiltrate anything or reach out), and `--rm` guarantees the
+container is destroyed after the test. To use `--gdb`, add
+`--cap-add=SYS_PTRACE --security-opt seccomp=unconfined` to the
+`docker run` command (needed so GDB can properly disable ASLR).
 
-## ⚠️ Limitations connues
+## ⚠️ Known limitations
 
-- La détection Windows (codes NTSTATUS) est implémentée d'après la
-  documentation officielle mais n'a pas pu être validée sur une machine
-  Windows réelle dans cet environnement de développement (uniquement Linux
-  disponible). À valider avant un usage critique sous Windows.
-- Le mode `--search binary` suppose un comportement de crash monotone
-  (vrai pour la plupart des dépassements de pile simples, faux pour des
-  bugs déclenchés à une longueur précise) : utilisez `linear` si un doute
-  existe sur la nature du bug.
-- Le repli `--gdb` est Linux uniquement et ne fonctionne que si `gdb` est
-  installé sur la machine qui exécute le script.
+- Windows detection (NTSTATUS codes) is implemented from the official
+  documentation but couldn't be validated on an actual Windows machine in
+  this development environment (only Linux was available). Validate
+  before critical use on Windows.
+- `--search binary` mode assumes monotonic crash behavior (true for most
+  simple stack overflows, false for bugs triggered at a precise length):
+  use `linear` if there's any doubt about the nature of the bug.
+- The `--gdb` fallback is Linux-only and only works if `gdb` is installed
+  on the machine running the script.
 
-## Exemple de rapport JSON
+## Sample JSON report
 
 ```json
 {
